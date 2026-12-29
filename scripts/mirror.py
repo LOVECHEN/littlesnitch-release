@@ -58,6 +58,7 @@ class Source:
     channel: str
     path: str
     directory: str = ""
+    inactive_path: str = ""
 
     @property
     def url(self):
@@ -89,9 +90,11 @@ class Source:
 
 SOURCES = (
     Source("mac", "stable", "littlesnitch/download.html"),
-    Source("mac", "nightly", "littlesnitch/download-nightly.html", "nightly/"),
+    Source("mac", "nightly", "littlesnitch/download-nightly.html", "nightly/",
+           inactive_path="/products/littlesnitch/download.html"),
     Source("mac", "legacy", "littlesnitch/download-previous-versions.html", "legacy/"),
-    Source("mac", "beta", "littlesnitch7-beta/index.html", "beta/"),
+    Source("mac", "beta", "littlesnitch7-beta/index.html", "beta/",
+           inactive_path="/products/littlesnitch/index.html"),
     Source("linux", "stable", "littlesnitch-linux/download.html"),
     Source("linux", "prerelease", "littlesnitch-linux/download-prerelease.html", "prerelease/"),
 )
@@ -156,6 +159,7 @@ class OfficialRedirects(HTTPRedirectHandler):
 
 
 def download(url, path, limit):
+    """Return the SHA-256 digest and final URL after official redirects."""
     if not official(url):
         raise ValueError(f"Not an official URL: {url}")
     request = Request(url, headers={"User-Agent": "Little-Snitch-Release-Mirror/1.0"})
@@ -176,7 +180,7 @@ def download(url, path, limit):
                         digest.update(chunk)
                 if not total or (expected is not None and int(expected) != total):
                     raise OSError(f"Empty or incomplete download: {url}")
-                return digest.hexdigest()
+                return digest.hexdigest(), response.geturl()
         except (OSError, HTTPException) as error:
             if attempt == 2 or (isinstance(error, HTTPError)
                                  and 400 <= error.code < 500 and error.code not in {408, 429}):
@@ -213,8 +217,6 @@ def linked_downloads(source, html):
                 continue
             assets.setdefault(name, Asset(name, url))
             break
-    if not assets:
-        raise ValueError(f"No official installer links found at {source.url}")
     return tuple(assets.values())
 
 
@@ -227,9 +229,17 @@ def linux_version(name):
     raise ValueError(f"Unrecognized Linux asset: {name}")
 
 
-def discover(source, html):
+def discover(source, html, *, final_url=None):
+    linked = linked_downloads(source, html)
+    if not linked:
+        # Between previews, OBDEV redirects these channels to regular product pages.
+        if (source.inactive_path and final_url and official(final_url)
+                and urlsplit(final_url).path == source.inactive_path):
+            print(f"{source.prefix}: no active preview (redirected to {source.inactive_path})", flush=True)
+            return []
+        raise ValueError(f"No official installer links found at {source.url}")
     groups = defaultdict(list)
-    for asset in linked_downloads(source, html):
+    for asset in linked:
         if source.platform == "mac":
             match = MAC_NAME.fullmatch(asset.name)
             channel = source.channel if source.channel in {"beta", "nightly"} else None
@@ -352,7 +362,7 @@ def save_assets(release, directory):
         bundle = name + ".sig.github.json"
         metadata = {asset.name: asset for asset in assets if asset.name in {name, bundle}}
         for asset in metadata.values():
-            digests[asset.published_name] = download(asset.url, directory / asset.published_name, MIB)
+            digests[asset.published_name], _ = download(asset.url, directory / asset.published_name, MIB)
         subprocess.run(
             ["cosign", "verify-blob", "--bundle", str(directory / bundle),
              "--certificate-identity", "littlesnitch-linux@obdev.at",
@@ -366,7 +376,7 @@ def save_assets(release, directory):
 
     def fetch(asset):
         file = directory / asset.published_name
-        digest = download(asset.url, file, MAX_PACKAGE)
+        digest, _ = download(asset.url, file, MAX_PACKAGE)
         if upstream is None:
             validate_dmg(file, compressed=asset.name.endswith(".gz"))
         elif digest != upstream[asset.name]:
@@ -466,8 +476,8 @@ def main():
         for source in SOURCES:
             try:
                 html = root / "source.html"
-                download(source.url, html, 4 * MIB)
-                releases.extend(discover(source, html.read_text(encoding="utf-8")))
+                _, final_url = download(source.url, html, 4 * MIB)
+                releases.extend(discover(source, html.read_text(encoding="utf-8"), final_url=final_url))
             except (OSError, ValueError, HTTPException) as error:
                 errors.append(f"{source.prefix}: {error}")
         for release in releases:

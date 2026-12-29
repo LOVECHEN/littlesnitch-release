@@ -28,6 +28,27 @@ def linux_page(*names, directory="prerelease/"):
 
 
 class DiscoveryTest(unittest.TestCase):
+    def test_inactive_previews_do_not_mirror_the_stable_download(self):
+        html = page("/downloads/littlesnitch/LittleSnitch-7.0.dmg")
+        self.assertEqual(mirror.discover(NIGHTLY, html, final_url=MAC_STABLE.url), [])
+        product = "https://obdev.at/products/littlesnitch/index.html"
+        self.assertEqual(mirror.discover(BETA, "<h1>Little Snitch 7</h1>", final_url=product), [])
+
+    def test_missing_links_still_fail_outside_known_redirects(self):
+        for source, url in ((BETA, BETA.url), (NIGHTLY, NIGHTLY.url), (BETA, MAC_STABLE.url),
+                            (NIGHTLY, "https://example.com/products/littlesnitch/download.html"),
+                            (MAC_STABLE, MAC_STABLE.url), (LINUX_PRE, LINUX_STABLE.url)):
+            with self.subTest(url=url, channel=source.prefix), self.assertRaisesRegex(
+                    ValueError, "No official installer links"):
+                mirror.discover(source, "<h1>Unavailable</h1>", final_url=url)
+
+    def test_preview_links_take_priority_over_redirect(self):
+        html = page("/downloads/littlesnitch/nightly/LittleSnitch-7.0.1-nightly-(8030).dmg")
+        [release] = mirror.discover(NIGHTLY, html, final_url=MAC_STABLE.url)
+        self.assertEqual(release.tag, "mac-v007.000.001-nightly-00008030")
+        with self.assertRaisesRegex(ValueError, "Unexpected mac-nightly filename"):
+            mirror.discover(NIGHTLY, html.replace("nightly-(", "unknown-("), final_url=MAC_STABLE.url)
+
     def test_mac_stable_absolute_and_same_page_duplicate(self):
         path = "/downloads/littlesnitch/LittleSnitch-6.5.dmg"
         [release] = mirror.discover(MAC_STABLE, page(path, mirror.ORIGIN + path,
@@ -199,7 +220,7 @@ class IntegrityTest(unittest.TestCase):
         def download(url, path, _limit):
             content = blobs[assets[url]]
             path.write_bytes(content)
-            return sha256(content).hexdigest()
+            return sha256(content).hexdigest(), url
 
         with TemporaryDirectory() as directory, patch.object(mirror, "download", download), \
                 patch.object(mirror.subprocess, "run") as cosign:
