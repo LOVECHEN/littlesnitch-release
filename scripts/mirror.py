@@ -28,17 +28,18 @@ CHECKSUMS = "SHA256SUMS.txt"
 MIB = 1024 * 1024
 MAX_PACKAGE = 512 * MIB
 VERSION = r"\d+(?:\.\d+){1,3}"
+NOTES_VERSION = r"[0-9]+(?:\.[0-9]+){0,3}"
 MAC_NAME = re.compile(
     rf"LittleSnitch[-_](?P<version>{VERSION})(?:-(?P<channel>nightly|beta)-"
     r"\((?P<build>\d+)\))?\.dmg(?P<gzip>\.gz)?"
 )
 MAC_STABLE_HEADING = re.compile(
-    rf"<h3\b[^>]*>\s*Little\s+Snitch\s+({VERSION})\s*"
+    rf"<h3\b[^>]*>\s*Little\s+Snitch\s+({NOTES_VERSION})\s*"
     r"<span\b[^>]*>\s*\((\d+)\)\s*</span>\s*</h3>",
     re.IGNORECASE,
 )
 MAC_BETA_HEADING = re.compile(
-    r"<h3\b[^>]*>\s*Little\s+Snitch\s+([0-9]+(?:\.[0-9]+){0,3})\s+beta\s+([1-9][0-9]*)\s*"
+    rf"<h3\b[^>]*>\s*Little\s+Snitch\s+({NOTES_VERSION})\s+beta\s+([1-9][0-9]*)\s*"
     r"<span\b[^>]*>\s*\(([0-9]+)\)\s*</span>\s*</h3>",
     re.IGNORECASE,
 )
@@ -271,8 +272,16 @@ def version_key(version_build):
     return tuple(map(int, base.split("."))), int(pre) if pre else sys.maxsize, int(build or 0)
 
 
+def notes_version(number):
+    # Release notes can say "7" when the installer filename uses "7.0".
+    parts = tuple(map(int, number.split(".")))
+    return parts + (0,) * (4 - len(parts))
+
+
 def stable_build_from_notes(html, version):
-    matches = {build for number, build in MAC_STABLE_HEADING.findall(html) if number == version}
+    expected = notes_version(version)
+    matches = {build for number, build in MAC_STABLE_HEADING.findall(html)
+               if notes_version(number) == expected}
     return matches.pop() if len(matches) == 1 else ""
 
 
@@ -298,14 +307,10 @@ def official_build_hint(release, directory):
 
 
 def beta_number_from_notes(html, version, build):
-    def components(number):
-        parts = tuple(map(int, number.split(".")))
-        return parts + (0,) * (4 - len(parts))
-
-    expected = components(version)
+    expected = notes_version(version)
     matches = {
         ordinal for number, ordinal, note_build in MAC_BETA_HEADING.findall(html)
-        if note_build == build and components(number) == expected
+        if note_build == build and notes_version(number) == expected
     }
     return matches.pop() if len(matches) == 1 else ""
 

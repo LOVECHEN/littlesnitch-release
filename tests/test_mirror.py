@@ -93,6 +93,14 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(mirror.stable_build_from_notes(html, "6.5.1"), "")
         self.assertEqual(mirror.stable_build_from_notes(html + html.replace("7303", "7304"), "6.5"), "")
 
+    def test_stable_major_only_heading_matches_zero_minor_installer(self):
+        html = ('<h3 id="first-releasenotes-headline">Little Snitch 7 '
+                '<span class="buildnumber">(8100)</span></h3>')
+        self.assertEqual(mirror.stable_build_from_notes(html, "7.0"), "8100")
+        self.assertEqual(mirror.stable_build_from_notes(html, "7.0.1"), "")
+        html += '<h3>Little Snitch 7.0 <span>(8101)</span></h3>'
+        self.assertEqual(mirror.stable_build_from_notes(html, "7.0"), "")
+
     def test_old_builds_from_verified_original_installers(self):
         self.assertEqual(mirror.official_build_hint(mirror.Release(LEGACY, "1.2.4", ()), None), "256")
         self.assertEqual(mirror.official_build_hint(mirror.Release(LEGACY, "2.5.4", ()), None), "3019")
